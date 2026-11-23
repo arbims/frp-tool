@@ -1,0 +1,4 @@
+# Interface graphique Qt
+PySide6>=6.6.0
+# Détection USB Unisoc (mode download SPRD)
+pyusb>=1.2.1

@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+bin/
+logs/
+logs/force_frp_reports/
+testdata/
+firmware/
+license.json
+*.pyc
+*.pyo
+loaders/**/*.bin
+loaders/**/*.img
+loaders/**/manifest.json
+loaders/**/pac_config.xml
+!loaders/**/.gitkeep
+!loaders/**/README.md

@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "updated": "2026-11-23",
+  "devices": [
+    {
+      "id": "realme_c30",
+      "brand": "realme",
+      "model": "C30",
+      "codenames": ["RMX3581", "RMX3623", "RE5887"],
+      "chipset_family": "unisoc",
+      "chipset_name": "Unisoc Tiger T612",
+      "platform": "ums9230 / T612_64",
+      "android_versions": ["11"],
+      "unisoc_profile_id": "realme_c30",
+      "modules": ["unisoc", "frp"],
+      "firmware": {
+        "type": "pac",
+        "notes": "Firmware officiel au format .PAC Spreadtrum/Unisoc."
+      },
+      "frp": {
+        "adb_generic": false,
+        "unisoc_erase": true,
+        "fastboot_erase": true,
+        "official_recovery": [
+          "Recovery fabricant : Vol+ + Power → wipe data/factory reset",
+          "Si compte Google connu : se connecter après reset",
+          "Sinon maintenance Unisoc (propriétaire) : PAC + FDL + mode download",
+          "Test atelier : fastboot erase frp/persist (bootloader + attestation)"
+        ]
+      },
+      "brick_notes": "Mauvaise FDL ou flash partition système = risque brick. N'effacez que frp/persist."
+    },
+    {
+      "id": "zte_blade_8045",
+      "brand": "zte",
+      "model": "Blade V40 Vita",
+      "codenames": ["8045", "ZTE 8045", "Blade V40 Vita", "V40 Vita"],
+      "chipset_family": "unisoc",
+      "chipset_name": "Unisoc Tiger T606",
+      "platform": "ums9230 / T606_64",
+      "android_versions": ["12", "13"],
+      "unisoc_profile_id": "zte_blade_8045",
+      "modules": ["unisoc", "frp"],
+      "firmware": {
+        "type": "pac",
+        "notes": "Firmware officiel .PAC pour T606."
+      },
+      "frp": {
+        "adb_generic": false,
+        "unisoc_erase": true,
+        "fastboot_erase": false,
+        "official_recovery": [
+          "Recovery ZTE : Vol+ + Power → wipe data",
+          "Compte Google connu → reconnexion post-reset",
+          "Maintenance Unisoc autorisée : importer PAC 8045 puis mode download"
+        ]
+      },
+      "brick_notes": "Même famille ums9230 : utiliser uniquement FDL du PAC du modèle."
+    }
+  ],
+  "usb_ids": {
+    "unisoc_download": [["1782", "4d00"], ["1782", "4d03"], ["1782", "4d04"], ["0525", "a4a7"]],
+    "qualcomm_edl": [["05c6", "9008"], ["05c6", "900e"]],
+    "mediatek_preloader": [["0e8d", "0003"], ["0e8d", "2000"], ["0e8d", "2001"], ["0e8d", "20ff"]]
+  }
+}
