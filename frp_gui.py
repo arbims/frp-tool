@@ -99,23 +99,14 @@ class Worker(QObject):
 # Mettre à True en production
 ENFORCE_LICENSE = False
 
+# =============================================================================
+# INTERFACE SIMPLIFIÉE - 4 menus uniquement
+# =============================================================================
 PAGES = [
-    ("dashboard", "1. Dashboard"),
-    ("scanner", "2. Device Scanner"),
-    ("realme", "3. Realme"),
-    ("zte", "4. ZTE Blade"),
-    ("unisoc", "5. Unisoc"),
-    ("mediatek", "6. MediaTek"),
-    ("qualcomm", "7. Qualcomm"),
-    ("pac", "8. PAC Extractor"),
-    ("frp", "9. FRP Smart Engine"),
-    ("bypass", "10. FRP Bypass"),
-    ("force", "11. FORCE FRP Recovery"),
-    ("firmware", "12. Firmware Manager"),
-    ("drivers", "13. Drivers"),
-    ("logs", "14. Logs"),
-    ("settings", "15. Settings"),
-    ("license", "16. License"),
+    ("detecter", "🔍 1. Détecter"),
+    ("bypass", "🔓 2. FRP Bypass"),
+    ("logs", "📋 3. Logs"),
+    ("config", "⚙️ 4. Config"),
 ]
 
 
@@ -164,7 +155,7 @@ class MainWindow(QMainWindow):
         self.nav.setFixedWidth(200)
         for key, title in PAGES:
             QListWidgetItem(title, self.nav)
-        self.nav.currentRowChanged.connect(self.stack.setCurrentIndex if False else self._on_nav)
+        self.nav.currentRowChanged.connect(self._on_nav)
         layout.addWidget(self.nav)
 
         right = QVBoxLayout()
@@ -201,29 +192,16 @@ class MainWindow(QMainWindow):
         ll.addWidget(self.log_view)
         right.addWidget(log_box)
 
-        # build pages - APRÈS log_view
-        self.stack.addWidget(self._page_dashboard())
-        self.stack.addWidget(self._page_scanner())
-        self.stack.addWidget(self._page_brand("realme"))
-        self.stack.addWidget(self._page_brand("zte"))
-        self.stack.addWidget(self._page_chipset("unisoc"))
-        self.stack.addWidget(self._page_chipset("mediatek"))
-        self.stack.addWidget(self._page_chipset("qualcomm"))
-        self.stack.addWidget(self._page_pac())
-        self.stack.addWidget(self._page_frp())
-        self.stack.addWidget(self._page_bypass())
-        self.stack.addWidget(self._page_force_frp())
-        self.stack.addWidget(self._page_firmware())
-        self.stack.addWidget(self._page_drivers())
-        self.stack.addWidget(self._page_logs())
-        self.stack.addWidget(self._page_settings())
-        self.stack.addWidget(self._page_license())
+        # =====================================================================
+        # PAGES SIMPLIFIES - 4 menus uniquement
+        # =====================================================================
+        self.stack.addWidget(self._page_detecter())   # Menu 1: Détecter
+        self.stack.addWidget(self._page_bypass())     # Menu 2: FRP Bypass
+        self.stack.addWidget(self._page_logs())       # Menu 3: Logs
+        self.stack.addWidget(self._page_config())     # Menu 4: Config
 
         self.setStatusBar(QStatusBar())
         self.nav.setCurrentRow(0)
-
-        # fix nav connect
-        self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
 
     def _on_nav(self, row: int):
         self.stack.setCurrentIndex(row)
@@ -241,6 +219,116 @@ class MainWindow(QMainWindow):
         self._texts[key] = t
         return t
 
+    # =====================================================================
+    # PAGES SIMPLIFIEES - 4 menus uniquement
+    # =====================================================================
+
+    def _page_detecter(self) -> QWidget:
+        """Menu 1: Détecter l'appareil"""
+        w = QWidget()
+        v = QVBoxLayout(w)
+        
+        # Titre
+        title = QLabel("🔍 Détection de l'appareil")
+        title.setStyleSheet("font-size: 18px; font-weight: bold; color: #7ec4c0;")
+        v.addWidget(title)
+        
+        # Bouton détecter
+        btn_detect = QPushButton("🔄 Détecter l'appareil")
+        btn_detect.setStyleSheet("font-size: 14px; padding: 12px;")
+        btn_detect.clicked.connect(self.on_scan)
+        v.addWidget(btn_detect)
+        
+        # Zone d'information appareil
+        info_group = QGroupBox("Informations appareil")
+        info_layout = QFormLayout(info_group)
+        
+        self.lbl_brand = QLabel("-")
+        self._labels["lbl_brand"] = self.lbl_brand
+        info_layout.addRow("Marque:", self.lbl_brand)
+        
+        self.lbl_model = QLabel("-")
+        self._labels["lbl_model"] = self.lbl_model
+        info_layout.addRow("Modèle:", self.lbl_model)
+        
+        self.lbl_chipset = QLabel("-")
+        self._labels["lbl_chipset"] = self.lbl_chipset
+        info_layout.addRow("Chipset:", self.lbl_chipset)
+        
+        self.lbl_android = QLabel("-")
+        self._labels["lbl_android"] = self.lbl_android
+        info_layout.addRow("Android:", self.lbl_android)
+        
+        self.lbl_mode = QLabel("-")
+        self._labels["lbl_mode"] = self.lbl_mode
+        info_layout.addRow("Mode USB:", self.lbl_mode)
+        
+        self.lbl_frp = QLabel("-")
+        self._labels["lbl_frp"] = self.lbl_frp
+        info_layout.addRow("Statut FRP:", self.lbl_frp)
+        
+        v.addWidget(info_group)
+        
+        # Instructions mode download
+        download_group = QGroupBox("Mode Download (pour bypass FRP)")
+        download_layout = QVBoxLayout(download_group)
+        download_layout.addWidget(QLabel(
+            "1. Éteignez l'appareil\n"
+            "2. Appuyez sur VOL- et maintenez\n"
+            "3. Branchez le USB tout en maintenant VOL-\n"
+            "4. Relâchez après 5-10 secondes"
+        ))
+        v.addWidget(download_group)
+        
+        v.addStretch()
+        return w
+
+    def _page_config(self) -> QWidget:
+        """Menu 4: Configuration"""
+        w = QWidget()
+        v = QVBoxLayout(w)
+        
+        title = QLabel("⚙️ Configuration")
+        title.setStyleSheet("font-size: 18px; font-weight: bold; color: #7ec4c0;")
+        v.addWidget(title)
+        
+        # Licence
+        lic_group = QGroupBox("Licence")
+        lic_layout = QFormLayout(lic_group)
+        lic_layout.addRow("Machine ID:", QLabel(machine_id()))
+        self.lic_detail = QLabel("")
+        self.lic_detail.setWordWrap(True)
+        lic_layout.addRow("État:", self.lic_detail)
+        b_lic = QPushButton("Émettre licence DEV")
+        b_lic.clicked.connect(self.on_issue_license)
+        lic_layout.addRow(b_lic)
+        v.addWidget(lic_group)
+        
+        # Outils
+        tools_group = QGroupBox("Outils")
+        tools_layout = QVBoxLayout(tools_group)
+        b_drivers = QPushButton("Vérifier pilotes / outils")
+        b_drivers.clicked.connect(self.on_drivers)
+        tools_layout.addWidget(b_drivers)
+        v.addWidget(tools_group)
+        
+        # Firmware
+        fw_group = QGroupBox("Firmware")
+        fw_layout = QHBoxLayout(fw_group)
+        b_fw_list = QPushButton("Lister firmwares")
+        b_fw_list.clicked.connect(self.on_fw_list)
+        fw_layout.addWidget(b_fw_list)
+        b_fw_import = QPushButton("Importer PAC...")
+        b_fw_import.clicked.connect(self.on_import_pac)
+        fw_layout.addWidget(b_fw_import)
+        v.addWidget(fw_group)
+        
+        v.addWidget(self._mk_text("config_out", 200))
+        
+        v.addStretch()
+        return w
+
+    # === Ancien dashboard (gardé pour compatibilité) ===
     def _page_dashboard(self) -> QWidget:
         w = QWidget()
         v = QVBoxLayout(w)
@@ -458,6 +546,9 @@ class MainWindow(QMainWindow):
 
     @Slot(list)
     def _fill_table(self, rows: list):
+        # Table optionnelle (page scanner absente de l'UI simplifiée)
+        if not hasattr(self, "info_table") or self.info_table is None:
+            return
         self.info_table.setRowCount(0)
         for k, val in rows:
             r = self.info_table.rowCount()
@@ -467,11 +558,18 @@ class MainWindow(QMainWindow):
 
     @Slot(str, str)
     def _set_text(self, key: str, text: str):
-        if key == "dash_summary" and key in self._labels:
-            self._labels[key].setText(text)
-        elif key == "verdict":
+        # Alias vers widgets encore montés après simplification UI
+        alias = {
+            "drivers_out": "config_out",
+            "fw_out": "config_out",
+            "pac_out": "config_out",
+            "dash_summary": "lbl_mode",
+            "chip_unisoc": "config_out",
+        }
+        key = alias.get(key, key)
+        if key == "verdict" and hasattr(self, "verdict_lab"):
             self.verdict_lab.setText(text)
-        elif key == "force_verdict":
+        elif key == "force_verdict" and hasattr(self, "force_verdict"):
             self.force_verdict.setText(text)
         elif key in self._texts:
             self._texts[key].setPlainText(text)
@@ -560,6 +658,25 @@ class MainWindow(QMainWindow):
             report = self.svc.full_diagnose()
             self.progress.emit(70)
             ident = report["device"]["identity"]
+            frp_state = report["device"].get("frp", {})
+            
+            # Mettre à jour les labels du menu Détecter
+            self.ui_text.emit("lbl_brand", ident.get("brand", "-"))
+            self.ui_text.emit("lbl_model", ident.get("model", "-"))
+            self.ui_text.emit("lbl_chipset", ident.get("chipset_name", "-"))
+            self.ui_text.emit("lbl_android", ident.get("android", "-"))
+            self.ui_text.emit("lbl_mode", report["device"]["primary_mode"])
+            
+            # Statut FRP
+            frp_text = "Inconnu"
+            if frp_state.get("suspected"):
+                frp_text = "⚠️ FRP suspecté"
+            elif frp_state.get("user_setup_complete") == "1":
+                frp_text = "✅ Configuré"
+            else:
+                frp_text = "❓ Non configuré"
+            self.ui_text.emit("lbl_frp", frp_text)
+            
             rows = [
                 ("Mode USB", report["device"]["primary_mode"]),
                 ("Marque", ident.get("brand")),
@@ -577,14 +694,12 @@ class MainWindow(QMainWindow):
                 vid, pid = int(ep.get("vid") or 0), int(ep.get("pid") or 0)
                 usb = f"{vid:04X}:{pid:04X}" if vid or pid else "-"
                 rows.append(("Interface", f"{ep.get('mode')} {usb} {ep.get('serial') or ''} {ep.get('detail') or ''}".strip()))
-            self.ui_table.emit(rows)
-            summary = (
-                f"{ident.get('brand','?')} {ident.get('model','?')} | "
-                f"{ident.get('chipset_name')} | mode={report['device']['primary_mode']}"
-            )
-            self.ui_text.emit("dash_summary", summary)
+            # Journaliser le détail (info_table absente en UI simplifiée)
+            for k, val in rows:
+                self._emit_log(f"  {k}: {val}")
             plug = "\n".join(f"[{p['plugin']}] {p['status']}: {p['message']}" for p in report["plugins"])
-            self.ui_text.emit("chip_unisoc", plug)
+            if plug:
+                self._emit_log(plug)
 
         self._run_async(work)
 

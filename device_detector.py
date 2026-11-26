@@ -290,9 +290,14 @@ class DeviceDetector:
             _, out2, _ = run(args2, timeout=15)
             frp.device_provisioned = (out2 or "").strip() or None
 
-        if frp.user_setup_complete in ("0", "null", None) or frp.device_provisioned in ("0", "null"):
+        # None = lecture impossible → inconnu, pas « FRP suspecté »
+        setup_incomplete = frp.user_setup_complete in ("0", "null")
+        not_provisioned = frp.device_provisioned in ("0", "null")
+        if setup_incomplete or not_provisioned:
             frp.suspected = True
             frp.notes.append("Setup incomplet / appareil potentiellement en post-reset (FRP possible).")
+        elif frp.user_setup_complete is None and frp.device_provisioned is None:
+            frp.notes.append("Statut FRP inconnu (settings non lisibles).")
         if setup:
             frp.notes.append(f"setupwizard.mode={setup}")
         return frp

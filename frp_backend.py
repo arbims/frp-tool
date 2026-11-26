@@ -143,6 +143,36 @@ class AdbManager:
             return None
         return [adb, *args]
 
+    def _first_serial(self) -> str:
+        """Premier appareil ADB prêt (state=device)."""
+        args = self.cmd("devices")
+        if not args:
+            return ""
+        code, out, _ = run(args, timeout=15)
+        if code != 0 or not out:
+            return ""
+        for line in out.splitlines()[1:]:
+            parts = line.split()
+            if len(parts) >= 2 and parts[1] == "device":
+                return parts[0]
+        return ""
+
+    def shell(self, command: str, serial: str | None = None, timeout: int = 30) -> str:
+        """
+        Exécute `adb shell <command>` et retourne stdout (chaîne).
+        Si serial est omis, prend le premier appareil prêt.
+        """
+        serial = serial or self._first_serial()
+        if not serial:
+            return ""
+        # command peut être "settings get global device_provisioned"
+        parts = command.split() if isinstance(command, str) else list(command)
+        args = self.cmd("-s", serial, "shell", *parts)
+        if not args:
+            return ""
+        _code, out, _err = run(args, timeout=timeout)
+        return (out or "").strip()
+
 
 class FrpTool:
     """Actions FRP / maintenance — indépendantes de la GUI."""

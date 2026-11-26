@@ -146,6 +146,7 @@ class UnisocTool:
             return -1
         cmd = [spd, *args]
         self.log("Commande : " + " ".join(cmd))
+        p = None
         try:
             p = subprocess.Popen(
                 cmd,
@@ -155,16 +156,24 @@ class UnisocTool:
                 cwd=str(TOOL_DIR),
             )
             assert p.stdout is not None
-            for line in p.stdout:
+            try:
+                out, _ = p.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                try:
+                    out, _ = p.communicate(timeout=5)
+                except Exception:  # noqa: BLE001
+                    out = ""
+                self.log("Timeout spd_dump.")
+                return -2
+            for line in (out or "").splitlines():
                 line = line.rstrip()
                 if line:
                     self.log("  " + line)
-            return p.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            p.kill()
-            self.log("Timeout spd_dump.")
-            return -2
+            return p.returncode if p.returncode is not None else -3
         except Exception as e:  # noqa: BLE001
+            if p is not None and p.poll() is None:
+                p.kill()
             self.log(f"Échec spd_dump : {e}")
             return -3
 

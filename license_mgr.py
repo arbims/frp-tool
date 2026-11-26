@@ -14,7 +14,7 @@ import json
 import platform
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -103,8 +103,10 @@ def validate(path: Optional[Path] = None) -> LicenseInfo:
         )
 
     try:
+        # Expire en fin de journée UTC (inclus), pas à 00:00
         exp = datetime.strptime(data["expires"], "%Y-%m-%d").replace(tzinfo=timezone.utc)
-        if datetime.now(timezone.utc) > exp:
+        exp_end = exp + timedelta(days=1)
+        if datetime.now(timezone.utc) >= exp_end:
             return LicenseInfo(
                 False,
                 license_id=data.get("license_id", ""),

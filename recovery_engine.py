@@ -616,10 +616,20 @@ def run_recovery_cli(argv: list[str]) -> int:
         return 0
 
     if cmd == "reset":
+        # Extraire la méthode proprement
+        method = "auto"
+        if "--method" in argv:
+            try:
+                idx = argv.index("--method") + 1
+                if idx < len(argv) and argv[idx]:
+                    method = argv[idx]
+            except (ValueError, IndexError):
+                pass
+        
         res = eng.factory_reset(
             owner_attested="--attested" in argv,
             confirm="--confirm" in argv,
-            method=argv[argv.index("--method") + 1] if "--method" in argv else "auto",
+            method=method,
         )
         print(json.dumps(res.to_dict(), indent=2, ensure_ascii=False))
         return 0 if res.status == OpStatus.OK else 2

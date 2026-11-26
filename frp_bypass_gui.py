@@ -13,15 +13,44 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from PySide6.QtCore import QObject, Signal, Slot
+from PySide6.QtCore import QObject, QThread, Signal, Slot
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout,
     QLabel, QListWidget, QListWidgetItem, QMessageBox, QProgressBar,
     QPushButton, QTextEdit, QVBoxLayout, QWidget
 )
 
+from core_types import DeviceSnapshot, UsbMode
 from diagnose_service import DiagnoseService
+from force_frp_engine import ForceFrpEngine
 from op_log import OperationLog
+
+
+def _adb_serial_from_snap(snap: DeviceSnapshot) -> str:
+    for ep in snap.endpoints:
+        if (
+            ep.mode in (UsbMode.ADB, UsbMode.RECOVERY)
+            and ep.serial
+            and ep.detail not in ("unauthorized", "")
+        ):
+            return ep.serial
+    return ""
+
+
+class _BypassWorker(QObject):
+    finished = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, fn):
+        super().__init__()
+        self._fn = fn
+
+    @Slot()
+    def run(self):
+        try:
+            self.finished.emit(self._fn())
+        except Exception as e:  # noqa: BLE001
+            self.failed.emit(str(e))
 
 # Imports Unisoc - gérés dynamiquement pour éviter les erreurs si pas de package
 try:
@@ -81,11 +110,24 @@ class BypassHistory:
     def _save_history(self):
         """Sauvegarder l'historique"""
         try:
-            with open(self.history_file, 'w') as f:
-                json.dump(self.history, f, indent=2)
-        except:
+            with open(self.history_file, "w", encoding="utf-8") as f:
+                json.dump(self.history, f, indent=2, ensure_ascii=False, default=str)
+        except Exception:  # noqa: BLE001
             pass
-    
+
+    @staticmethod
+    def _json_safe(obj):
+        """Convertit details en structure JSON-sérialisable."""
+        if obj is None or isinstance(obj, (str, int, float, bool)):
+            return obj
+        if isinstance(obj, dict):
+            return {str(k): BypassHistory._json_safe(v) for k, v in obj.items()}
+        if isinstance(obj, (list, tuple)):
+            return [BypassHistory._json_safe(x) for x in obj]
+        if hasattr(obj, "id") and hasattr(obj, "model"):
+            return {"id": getattr(obj, "id", ""), "model": getattr(obj, "model", "")}
+        return str(obj)
+
     def add_entry(self, method: str, device: str, result: str, details: Dict):
         """Ajouter une entrée à l'historique"""
         entry = {
@@ -93,7 +135,7 @@ class BypassHistory:
             "method": method,
             "device": device,
             "result": result,
-            "details": details
+            "details": self._json_safe(details or {}),
         }
         self.history.insert(0, entry)
         # Garder seulement les 50 dernières entrées
@@ -258,80 +300,126 @@ class BypassManager:
         """Vérifier la connexion ADB"""
         try:
             snap = self.svc.detector.detect()
-            if not snap:
+            if not snap or snap.primary_mode == UsbMode.NONE:
                 return {"connected": False, "message": "Aucun appareil détecté"}
-            
-            if snap.primary_mode != 'adb':
+
+            if snap.primary_mode != UsbMode.ADB:
+                mode = (
+                    snap.primary_mode.value
+                    if hasattr(snap.primary_mode, "value")
+                    else str(snap.primary_mode)
+                )
                 return {
-                    "connected": False, 
-                    "message": f"Mode actuel: {snap.primary_mode}. Connexion ADB requise."
+                    "connected": False,
+                    "message": f"Mode actuel: {mode}. Connexion ADB requise.",
+                    "mode": mode,
                 }
-            
-            # Tester une commande simple via detector.adb
-            try:
-                self.svc.detector.adb.shell("echo test")
-                return {
-                    "connected": True,
-                    "device": f"{snap.identity.brand} {snap.identity.model}",
-                    "serial": snap.serial,
-                    "android": snap.identity.android
-                }
-            except:
+
+            serial = _adb_serial_from_snap(snap)
+            if not serial:
+                return {"connected": False, "message": "ADB présent mais serial introuvable"}
+
+            out = self.svc.detector.adb.shell("echo test", serial=serial)
+            if "test" not in (out or "").lower():
                 return {"connected": False, "message": "ADB connecté mais commande échouée"}
-                
-        except Exception as e:
+
+            return {
+                "connected": True,
+                "device": f"{snap.identity.brand} {snap.identity.model}".strip(),
+                "serial": serial,
+                "android": snap.identity.android,
+            }
+        except Exception as e:  # noqa: BLE001
             return {"connected": False, "message": f"Erreur: {str(e)}"}
-    
+
     def verify_frp_status(self) -> Dict[str, Any]:
         """Vérifier le statut FRP"""
         try:
-            # Vérifier la propriété FRP
-            result = self.svc.detector.adb.shell("getprop ro.frp.pst")
+            snap = self.svc.detector.detect()
+            serial = _adb_serial_from_snap(snap) if snap else ""
+            if not serial:
+                return {"error": "Aucun appareil ADB pour vérifier le FRP"}
+
+            adb = self.svc.detector.adb
+            result = adb.shell("getprop ro.frp.pst", serial=serial)
             frp_active = bool(result and result.strip())
-            
-            # Vérifier si l'appareil est configuré
-            setup_complete = self.svc.detector.adb.shell("settings get secure user_setup_complete")
-            device_provisioned = self.svc.detector.adb.shell("settings get system device_provisioned")
-            
+
+            setup_complete = adb.shell(
+                "settings get secure user_setup_complete", serial=serial
+            )
+            # Namespace Android correct : global (pas system)
+            device_provisioned = adb.shell(
+                "settings get global device_provisioned", serial=serial
+            )
+
             return {
                 "frp_active": frp_active,
                 "setup_complete": setup_complete.strip() == "1" if setup_complete else False,
-                "device_provisioned": device_provisioned.strip() == "1" if device_provisioned else False,
-                "frp_property": result.strip() if result else "non défini"
+                "device_provisioned": (
+                    device_provisioned.strip() == "1" if device_provisioned else False
+                ),
+                "frp_property": result.strip() if result else "non défini",
+                "serial": serial,
             }
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             return {"error": str(e)}
-    
+
     def get_methods_by_category(self, category: str) -> List[BypassMethod]:
         """Récupérer les méthodes par catégorie"""
         return [m for m in self.available_methods if m.category.lower() == category.lower()]
-    
+
     def get_compatible_methods(self, device_info: Dict) -> List[BypassMethod]:
         """Obtenir les méthodes compatibles avec l'appareil"""
-        brand = device_info.get('brand', '').lower()
-        model = device_info.get('model', '').lower()
-        android = device_info.get('android', '')
-        
+        brand = device_info.get("brand", "").lower()
+        model = device_info.get("model", "").lower()
+        android = str(device_info.get("android", "") or "")
+        chipset = str(device_info.get("chipset", "") or "").lower()
+        is_unisoc_device = (
+            brand in ("realme", "zte")
+            or "unisoc" in chipset
+            or "spreadtrum" in chipset
+            or "tiger" in chipset
+            or "ums" in chipset
+        )
+
         compatible = []
         for method in self.available_methods:
-            # Vérifier compatibilité appareil
-            device_ok = any(
-                brand in device.lower() or model.lower() in device.lower() or device.lower() in brand
-                for device in method.supported_devices
-            )
-            
-            # Vérifier compatibilité Android
-            if android:
-                android_ok = any(
-                    android.startswith(ver.split('.')[0]) 
-                    for ver in method.android_versions
-                )
-            else:
+            device_ok = False
+            for d in method.supported_devices:
+                dl = d.lower()
+                if dl == "tous":
+                    device_ok = True
+                elif dl in ("tous unisoc", "unisoc tiger"):
+                    device_ok = is_unisoc_device
+                # Matching strict: brand exact ou mot complet dans model
+                elif brand and brand == dl.split()[0] if dl.split() else False:
+                    device_ok = True
+                # Matching model exact (pas de sous-chaîne)
+                elif model and dl and (model == dl or model.split()[0] == dl.split()[0] if dl.split() else False):
+                    device_ok = True
+                # Vérifier si le model complet est dans la description
+                elif model and dl and (model in dl or dl in model):
+                    # Mais éviter les faux positifs comme "c30"匹配"rc301"
+                    if len(model) >= 3 and model in dl:
+                        device_ok = True
+                if device_ok:
+                    break
+            if not device_ok:
+                continue
+
+            versions = method.android_versions or []
+            if any(v.lower() == "tous" for v in versions):
                 android_ok = True
-            
-            if device_ok or android_ok:
+            elif android:
+                major = android.split(".")[0]
+                android_ok = any(ver.split(".")[0] == major for ver in versions)
+            else:
+                # Sans version Android connue : on garde si appareil OK
+                android_ok = True
+
+            if device_ok and android_ok:
                 compatible.append(method)
-        
+
         return sorted(compatible, key=lambda m: m.success_rate, reverse=True)
     
     def get_recommended_methods(self, device_info: Dict) -> List[BypassMethod]:
@@ -795,7 +883,14 @@ class BypassManager:
     def _unisoc_erase_frp(self, method: BypassMethod, progress_callback: Callable[[str, int], None]) -> Dict[str, Any]:
         """Effacer FRP via spd_dump - Realme C30"""
         progress_callback("Vérification outil spd_dump...", 25)
-        
+
+        if not self.unisoc_tool:
+            return {
+                "result": BypassResult.FAILED,
+                "message": "Module Unisoc indisponible",
+                "details": {"method": method.name},
+            }
+
         # Vérifier spd_dump
         spd_path = self.unisoc_tool.find_spd_dump()
         if not spd_path:
@@ -882,6 +977,12 @@ class BypassManager:
     
     def _unisoc_erase_frp_zte(self, method: BypassMethod, progress_callback: Callable[[str, int], None]) -> Dict[str, Any]:
         """Effacer FRP via spd_dump - ZTE Blade 8045 / V40 Vita"""
+        if not self.unisoc_tool:
+            return {
+                "result": BypassResult.FAILED,
+                "message": "Module Unisoc indisponible",
+                "details": {"method": method.name},
+            }
         progress_callback("Vérification outil spd_dump...", 25)
         
         # Vérifier spd_dump
@@ -978,97 +1079,108 @@ class BypassManager:
             }
     
     def _unisoc_fastboot_erase(self, method: BypassMethod, progress_callback: Callable[[str, int], None]) -> Dict[str, Any]:
-        """Fastboot erase frp/persist - Realme C30"""
+        """Fastboot erase frp/persist - Realme C30 (via ForceFrpEngine, sans faux SUCCESS)."""
         progress_callback("Vérification mode fastboot...", 30)
-        
+
         try:
-            # Vérifier si l'appareil est en mode fastboot
             snap = self.svc.detector.detect()
             if not snap:
                 return {
-                    'result': BypassResult.DEVICE_ERROR,
-                    'message': 'Aucun appareil détecté',
-                    'details': {'method': method.name}
+                    "result": BypassResult.DEVICE_ERROR,
+                    "message": "Aucun appareil détecté",
+                    "details": {"method": method.name},
                 }
-            
-            if snap.primary_mode != 'fastboot':
+
+            if snap.primary_mode != UsbMode.FASTBOOT:
+                mode = (
+                    snap.primary_mode.value
+                    if hasattr(snap.primary_mode, "value")
+                    else str(snap.primary_mode)
+                )
                 return {
-                    'result': BypassResult.DEVICE_ERROR,
-                    'message': f'Mode actuel: {snap.primary_mode}. Fastboot requis.',
-                    'details': {
-                        'method': method.name,
-                        'instruction': 'Démarrez en fastboot: adb reboot bootloader'
-                    }
+                    "result": BypassResult.DEVICE_ERROR,
+                    "message": f"Mode actuel: {mode}. Fastboot requis.",
+                    "details": {
+                        "method": method.name,
+                        "instruction": "Démarrez en fastboot: adb reboot bootloader",
+                    },
                 }
-            
+
             progress_callback("Mode fastboot détecté", 40)
-            
-            # Exécuter fastboot erase
-            progress_callback("Exécution: fastboot erase frp", 60)
-            try:
-                self.svc.fastboot.raw("erase frp")
-            except:
-                pass
-            
-            progress_callback("Exécution: fastboot erase persist", 75)
-            try:
-                self.svc.fastboot.raw("erase persist")
-            except:
-                pass
-            
-            progress_callback("Redémarrage...", 90)
-            try:
-                self.svc.fastboot.raw("reboot")
-            except:
-                pass
-            
-            return {
-                'result': BypassResult.SUCCESS,
-                'message': '✅ Fastboot erase FRP/persist terminé',
-                'details': {
-                    'method': method.name,
-                    'device': 'Realme C30',
-                    'note': 'L\'appareil va redémarrer'
+            engine = ForceFrpEngine(op_log=self.op_log)
+            if not engine._is_realme_c30_test(snap):
+                return {
+                    "result": BypassResult.FAILED,
+                    "message": "Fastboot erase FRP réservé au Realme C30 de test.",
+                    "details": {"method": method.name},
                 }
-            }
-            
-        except Exception as e:
+
+            progress_callback("Exécution fastboot erase (FRP/persist)…", 60)
+            ok, msgs = engine._fastboot_erase_frp_c30(snap)
+            progress_callback("Terminé" if ok else "Échec erase", 90)
+
+            if ok:
+                return {
+                    "result": BypassResult.SUCCESS,
+                    "message": "Fastboot erase FRP/persist terminé",
+                    "details": {
+                        "method": method.name,
+                        "device": f"{snap.identity.brand} {snap.identity.model}".strip(),
+                        "actions": msgs,
+                    },
+                }
             return {
-                'result': BypassResult.FAILED,
-                'message': f'Erreur: {str(e)}',
-                'details': {'method': method.name}
+                "result": BypassResult.FAILED,
+                "message": "Aucune partition FRP effacée (bootloader verrouillé ?)",
+                "details": {"method": method.name, "actions": msgs},
+            }
+        except Exception as e:  # noqa: BLE001
+            return {
+                "result": BypassResult.FAILED,
+                "message": f"Erreur: {str(e)}",
+                "details": {"method": method.name},
             }
     
     def _unisoc_check_toolchain(self, method: BypassMethod, progress_callback: Callable[[str, int], None]) -> Dict[str, Any]:
         """Vérifier spd_dump et loaders FDL"""
         progress_callback("Vérification de l'environnement Unisoc...", 20)
-        
+
+        if not self.unisoc_tool:
+            return {
+                "result": BypassResult.FAILED,
+                "message": "Module Unisoc indisponible",
+                "details": {"method": method.name},
+            }
+
         results = {}
-        
+
         # Vérifier spd_dump
         spd_path = self.unisoc_tool.find_spd_dump()
         if spd_path:
             progress_callback(f"✅ spd_dump trouvé: {spd_path}", 40)
-            results['spd_dump'] = {'found': True, 'path': spd_path}
+            results["spd_dump"] = {"found": True, "path": spd_path}
         else:
             progress_callback("❌ spd_dump introuvable", 40)
-            results['spd_dump'] = {'found': False}
-        
-        # Lister les profiles disponibles
-        profiles = list_profiles()
+            results["spd_dump"] = {"found": False}
+
+        # Lister les profiles (sérialisables JSON pour l'historique)
+        profiles = list_profiles() if list_profiles else []
         progress_callback(f"📱 Profiles disponibles: {len(profiles)}", 50)
-        results['profiles'] = profiles
-        
+        results["profiles"] = [
+            {"id": p.id, "brand": p.brand, "model": p.model, "chipset": p.chipset}
+            for p in profiles
+        ]
+
         # Vérifier les loaders pour Realme C30
-        profile = get_profile("realme_c30")
+        profile = get_profile("realme_c30") if get_profile else None
         if profile:
             fdl_args = self.unisoc_tool._fdl_args(profile)
             if fdl_args:
-                progress_callback(f"✅ FDL Realme C30 trouvés", 70)
-                results['fdl_realme_c30'] = {'found': True}
+                progress_callback("✅ FDL Realme C30 trouvés", 70)
+                results["fdl_realme_c30"] = {"found": True}
             else:
                 progress_callback("❌ FDL Realme C30 introuvables", 70)
-                results['fdl_realme_c30'] = {'found': False}
+                results["fdl_realme_c30"] = {"found": False}
         
         # Résumé
         all_ok = results.get('spd_dump', {}).get('found', False)
@@ -1245,38 +1357,52 @@ class BypassPage(QWidget):
         self.on_category_changed("Unisoc")
     
     def on_check_connection(self):
-        """Vérifier la connexion ADB"""
+        """Vérifier la connexion ADB (Détecter reste toujours actif pour mode download)."""
         status = self.bypass_manager.check_adb_connection()
-        
+        self.btn_detect.setEnabled(True)
+
         if status.get("connected"):
             self.lbl_connection.setText(f"✅ Connecté: {status.get('device', 'Unknown')}")
             self.lbl_connection.setStyleSheet("color: #4caf50; font-weight: bold;")
-            self.btn_detect.setEnabled(True)
         else:
-            self.lbl_connection.setText(f"❌ {status.get('message', 'Déconnecté')}")
-            self.lbl_connection.setStyleSheet("color: #f44336; font-weight: bold;")
-            self.btn_detect.setEnabled(False)
+            msg = status.get("message", "Déconnecté")
+            mode = status.get("mode")
+            # Mode download / fastboot : pas d'ADB, mais détection Unisoc possible
+            if mode and mode != "none":
+                self.lbl_connection.setText(f"ℹ️ {msg}")
+                self.lbl_connection.setStyleSheet("color: #ff9800; font-weight: bold;")
+            else:
+                self.lbl_connection.setText(f"❌ {msg}")
+                self.lbl_connection.setStyleSheet("color: #f44336; font-weight: bold;")
     
     def on_detect_device(self):
         """Détecter l'appareil connecté"""
         try:
             snap = self.svc.detector.detect()
-            if snap and snap.identity:
+            if snap and snap.identity and snap.primary_mode != UsbMode.NONE:
                 ident = snap.identity
-                info = f"{ident.brand} {ident.model} | {ident.chipset_name} | Android {ident.android} | Mode: {snap.primary_mode}"
+                mode = (
+                    snap.primary_mode.value
+                    if hasattr(snap.primary_mode, "value")
+                    else str(snap.primary_mode)
+                )
+                info = (
+                    f"{ident.brand} {ident.model} | {ident.chipset_name} | "
+                    f"Android {ident.android} | Mode: {mode}"
+                )
                 self.lbl_device_info.setText(info)
                 self.current_device_info = {
-                    'brand': ident.brand,
-                    'model': ident.model,
-                    'chipset': ident.chipset_name,
-                    'android': ident.android,
-                    'mode': snap.primary_mode
+                    "brand": ident.brand,
+                    "model": ident.model,
+                    "chipset": ident.chipset_name,
+                    "android": ident.android,
+                    "mode": mode,
                 }
                 self._emit_log(f"✅ Appareil détecté: {info}")
             else:
                 self.lbl_device_info.setText("Aucun appareil détecté")
                 self._emit_log("⚠️ Aucun appareil détecté")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             self._emit_log(f"❌ Erreur détection: {e}")
     
     def on_verify_frp(self):
@@ -1407,48 +1533,74 @@ class BypassPage(QWidget):
         self._run_bypass_async()
     
     def _run_bypass_async(self):
-        """Exécuter le bypass en arrière-plan"""
+        """Exécuter le bypass dans un QThread (évite de geler l'UI)."""
+        if getattr(self, "_bypass_busy", False):
+            return
+        self._bypass_busy = True
         self.btn_execute.setEnabled(False)
         self.progress_bar.setValue(0)
-        
+
+        method_name = self.selected_method
+
         def progress_callback(message: str, percentage: int):
             self.progress.emit(percentage)
             self.log_message.emit(message)
-        
-        try:
-            result = self.bypass_manager.execute_bypass(self.selected_method, progress_callback)
-            
-            result_val = result.get('result', 'unknown')
-            
+
+        def work():
+            return self.bypass_manager.execute_bypass(method_name, progress_callback)
+
+        thread = QThread(self)
+        worker = _BypassWorker(work)
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+
+        def on_done(result):
+            result = result or {}
+            result_val = result.get("result", "unknown")
             if result_val == BypassResult.SUCCESS:
                 QMessageBox.information(
-                    self, "Succès", 
+                    self,
+                    "Succès",
                     f"✅ Bypass terminé avec succès!\n\n{result.get('message', '')}\n\n"
-                    f"Vérification FRP: {result.get('verification', {}).get('frp_property', 'N/A')}"
+                    f"Vérification FRP: {result.get('verification', {}).get('frp_property', 'N/A')}",
                 )
             elif result_val == BypassResult.PARTIAL:
                 QMessageBox.warning(
-                    self, "Partiel", 
-                    f"⚠️ Bypass partiellement terminé\n\n{result.get('message', '')}"
+                    self,
+                    "Partiel",
+                    f"⚠️ Bypass partiellement terminé\n\n{result.get('message', '')}",
                 )
             else:
                 QMessageBox.critical(
-                    self, "Échec", 
-                    f"❌ Bypass échoué\n\n{result.get('message', '')}"
+                    self,
+                    "Échec",
+                    f"❌ Bypass échoué\n\n{result.get('message', '')}",
                 )
-            
             self._emit_log(f"📊 Résultat: {result_val} - {result.get('message', '')}")
-            
-            # Mettre à jour le statut FRP
             self.on_verify_frp()
-            
-        except Exception as e:
-            self._emit_log(f"❌ Erreur: {e}")
-            QMessageBox.critical(self, "Erreur", f"Erreur lors du bypass: {e}")
-        
-        finally:
+            cleanup()
+
+        def on_fail(err: str):
+            self._emit_log(f"❌ Erreur: {err}")
+            QMessageBox.critical(self, "Erreur", f"Erreur lors du bypass: {err}")
+            cleanup()
+
+        def cleanup():
+            thread.quit()
+            thread.wait(15000)
+            worker.deleteLater()
+            thread.deleteLater()
+            self._bypass_thread = None
+            self._bypass_worker = None
+            self._bypass_busy = False
             self.btn_execute.setEnabled(True)
             self.progress_bar.setValue(100)
+
+        worker.finished.connect(on_done)
+        worker.failed.connect(on_fail)
+        self._bypass_thread = thread
+        self._bypass_worker = worker
+        thread.start()
     
     def _emit_log(self, msg: str):
         self.log_message.emit(str(msg))

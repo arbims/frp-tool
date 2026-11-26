@@ -35,7 +35,9 @@ REPORT_DIR = LOG_DIR / "force_frp_reports"
 
 # Modèle de test atelier uniquement pour le chemin Fastboot erase FRP.
 _C30_DB_ID = "realme_c30"
-_C30_CODENAMES = {"RMX3581", "RMX3623", "RE5887", "C30"}
+# Codes complets uniquement — éviter "C30" (faux positifs type RC301)
+_C30_CODENAMES = {"RMX3581", "RMX3623", "RE5887"}
+_C30_MODEL_TOKENS = {"C30", "REALME C30"}
 # Partitions tentées via `fastboot erase` (ordre).
 _FASTBOOT_FRP_PARTS = ("frp", "persist", "persist_1", "persistent")
 
@@ -144,14 +146,20 @@ class ForceFrpEngine:
             return True
         if snap.identity.unisoc_profile_id == _C30_DB_ID:
             return True
-        blob = " ".join(
-            [
-                snap.identity.model or "",
-                snap.identity.codename or "",
-                snap.identity.brand or "",
-            ]
-        ).upper()
-        return any(c in blob for c in _C30_CODENAMES)
+        model = (snap.identity.model or "").upper().strip()
+        codename = (snap.identity.codename or "").upper().strip()
+        brand = (snap.identity.brand or "").upper().strip()
+        # Codenames connus = Realme C30 (indépendants de la marque lue)
+        if codename in _C30_CODENAMES or model in _C30_CODENAMES:
+            return True
+        # Token "C30" : exiger marque Realme (évite OPPO C30, RC301, etc.)
+        if brand and brand != "REALME":
+            return False
+        label = f"{brand} {model}".strip()
+        if label in _C30_MODEL_TOKENS:
+            return True
+        tokens = set(label.replace("-", " ").split())
+        return "C30" in tokens
 
     def _fastboot_bin(self) -> Optional[str]:
         import shutil
@@ -339,11 +347,19 @@ class ForceFrpEngine:
             report.smart_verdict = smart.verdict.value
             report.security = list(smart.restrictions) + list(smart.security_notes)
 
-            if snap.identity.brand not in ("realme", "zte", ""):
-                if snap.identity.brand:
-                    report.errors.append("Hors périmètre Realme/ZTE.")
-                    report.overall = "BLOCKED"
-                    return self._finish(report)
+            brand = (snap.identity.brand or "").lower()
+            has_unisoc_profile = bool(snap.identity.unisoc_profile_id)
+            if brand and brand not in ("realme", "zte"):
+                report.errors.append("Hors périmètre Realme/ZTE.")
+                report.overall = "BLOCKED"
+                return self._finish(report)
+            if not brand and not has_unisoc_profile:
+                report.errors.append(
+                    "Marque inconnue et aucun profil Unisoc lié — "
+                    "importez un PAC / détectez d'abord l'appareil."
+                )
+                report.overall = "BLOCKED"
+                return self._finish(report)
 
             serial = self._adb_serial(snap)
             fam = snap.identity.chipset_family
