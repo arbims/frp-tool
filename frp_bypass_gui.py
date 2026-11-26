@@ -901,11 +901,13 @@ class BypassManager:
         
         # Chercher un profile ZTE
         profiles = list_profiles()
-        zte_profiles = [p for p in profiles if 'zte' in p.lower() or 'blade' in p.lower()]
+        zte_profiles = [p for p in profiles if 'zte' in p.id.lower() or 'zte' in p.model.lower() or 'blade' in p.id.lower()]
         
         if not zte_profiles:
             # Utiliser un profile générique ou le premier disponible
-            profile = get_profile("realme_c30")  # Fallback
+            profile = get_profile("zte_blade_8045")  # Priorité ZTE
+            if not profile:
+                profile = get_profile("realme_c30")  # Fallback
             if not profile:
                 return {
                     'result': BypassResult.FAILED,
@@ -913,7 +915,8 @@ class BypassManager:
                     'details': {'method': method.name}
                 }
         else:
-            profile = get_profile(zte_profiles[0])
+            # zte_profiles[0] est déjà un UnisocProfile, pas un ID string
+            profile = zte_profiles[0]
         
         progress_callback(f"Profile chargé: {profile.model if profile else 'Inconnu'}", 45)
         
@@ -1238,8 +1241,8 @@ class BypassPage(QWidget):
         # Vérifier la connexion au démarrage
         self.on_check_connection()
         
-        # Remplir la liste initiale
-        self.on_category_changed("ADB")
+        # Remplir la liste initiale (catégorie Unisoc par défaut)
+        self.on_category_changed("Unisoc")
     
     def on_check_connection(self):
         """Vérifier la connexion ADB"""
