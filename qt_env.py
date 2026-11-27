@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 
@@ -19,6 +20,9 @@ def prepare_gui_environment() -> None:
         os.environ.pop("QT_LOGGING_RULES", None)
 
     if os.environ.get("QT_QPA_PLATFORM"):
+        return
+
+    if sys.platform != "linux":
         return
 
     ver = ""

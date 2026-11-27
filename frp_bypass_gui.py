@@ -1470,6 +1470,8 @@ class BypassPage(QWidget):
 """
             self.lbl_method_details.setText(details)
             self.selected_method = method.name
+            # Activer le bouton quand une méthode est sélectionnée
+            self.btn_execute.setEnabled(True)
     
     def on_get_recommendations(self):
         """Obtenir les méthodes recommandées"""

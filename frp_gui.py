@@ -931,10 +931,11 @@ def run_gui() -> int:
     win.showMaximized()
     win.raise_()
     win.activateWindow()
-    print(
-        "Fenêtre ouverte : « Android Repair Tool — Realme & ZTE Blade ».\n"
-        "→ Regardez le bureau Windows / la barre des tâches.\n"
-        "→ Si rien n'apparaît : WSLg est probablement désactivé (wsl --update).",
-        flush=True,
-    )
+    print("Fenêtre ouverte : « Android Repair Tool — Realme & ZTE Blade ».", flush=True)
+    if sys.platform == "linux":
+        print(
+            "Regardez le bureau Windows / la barre des tâches.\n"
+            "Si rien n'apparaît : WSLg est probablement désactivé (wsl --update).",
+            flush=True,
+        )
     return app.exec()

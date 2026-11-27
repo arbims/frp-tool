@@ -5,15 +5,31 @@ Logiciel de maintenance Android (équipe de test), inspiré des outils pro type 
 
 > Usage légal : propriétaire ou mandaté. Aucun contournement d’antivol / auth Google.
 
-## Démarrage (WSL / Linux / Windows)
+## Démarrage sous WSL / Linux
 
 ```bash
 cd frp-tool
 python3 -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
+source .venv/bin/activate
 pip install -r requirements.txt
 python frp_tool.py                 # GUI
 ```
+
+## Démarrage sous Windows (PowerShell)
+
+Utilisez un environnement distinct de celui de WSL, même si le projet est
+ouvert depuis `\\wsl.localhost\...` :
+
+```powershell
+py -m venv .venv-windows
+.\.venv-windows\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv-windows\Scripts\python.exe frp_tool.py
+```
+
+Si `QT_QPA_PLATFORM` a été défini manuellement sur `xcb`, supprimez cette
+variable dans PowerShell avant le lancement : `Remove-Item Env:QT_QPA_PLATFORM`.
+Le plugin `xcb` est destiné à Linux ; Qt choisit normalement `windows` sous
+Windows.
 
 ## Cahier des charges → code
 
