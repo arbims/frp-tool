@@ -148,18 +148,12 @@ class DeviceDetector:
         fb = self._fastboot_bin()
         if not fb:
             return eps
-        code, out, err = run([fb, "devices"], timeout=15)
-        text = (out or "") + "\n" + (err or "")
-        for line in text.splitlines():
-            line = line.strip()
-            if not line or "fastboot" not in line.lower():
-                # format: SERIAL\tfastboot
-                parts = line.split()
-                if len(parts) >= 2 and parts[1].lower() == "fastboot":
-                    eps.append(UsbEndpoint(mode=UsbMode.FASTBOOT, serial=parts[0], detail="fastboot"))
-                continue
+        code, out, _ = run([fb, "devices"], timeout=15)
+        if code != 0:
+            return eps
+        for line in (out or "").splitlines():
             parts = line.split()
-            if len(parts) >= 2 and "fastboot" in parts[1].lower():
+            if len(parts) >= 2 and parts[1].lower() == "fastboot":
                 eps.append(UsbEndpoint(mode=UsbMode.FASTBOOT, serial=parts[0], detail="fastboot"))
         return eps
 
@@ -168,8 +162,8 @@ class DeviceDetector:
         args = self.adb.cmd("-s", serial, "shell", "getprop", prop)
         if not args:
             return ""
-        _, out, _ = run(args, timeout=20)
-        return (out or "").strip()
+        code, out, _ = run(args, timeout=20)
+        return (out or "").strip() if code == 0 else ""
 
     def identify_from_adb(self, serial: str) -> DeviceIdentity:
         keys = [
